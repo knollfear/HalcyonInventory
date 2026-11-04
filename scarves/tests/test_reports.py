@@ -54,6 +54,7 @@ from ..models import (
     RestockPass,
     Sale,
     SaleLine,
+    Supplier,
     TimeEntry,
     UnmatchedSale,
     sync_display_slots,
@@ -717,6 +718,49 @@ class SalesReportTests(TestCase):
 
         rows = self._rows(range="today", q="aegean")
         self.assertEqual(set(rows), {self.other.pk})
+
+    def test_supplier_counts_a_fancy_veil_under_the_plain_one_s_supplier(self):
+        """A fancy blank has no supplier: it is a plain blank with line work
+        added. Filtering on the blank's own supplier would leave every fancy
+        veil out of the silk vendor's year-end total, and the shorter number
+        would look complete."""
+        silk = Supplier.objects.create(name="Silk Co")
+        other = Supplier.objects.create(name="Yarn Co")
+        plain = self.product.raw_product
+        fancy = RawProduct.objects.create(
+            name="Fancy plain", category=plain.category, price="0",
+            made_in_a_dye_bath=False,
+        )
+        plain.supplier = silk
+        plain.fancy_counterpart = fancy
+        plain.save()
+        RawProduct.objects.filter(pk=self.other.raw_product_id).update(supplier=other)
+        fancied = FinishedProduct.objects.create(
+            name="Stormy Sea Fancy", raw_product=fancy, recipe=self.recipe,
+            price="60.00",
+        )
+        self._sale(self.product, 1, self._at(self.today), ref="A")
+        self._sale(fancied, 2, self._at(self.today), ref="B")
+        self._sale(self.other, 1, self._at(self.today), ref="C")
+
+        rows = self._rows(range="today", supplier=silk.pk)
+        self.assertEqual(set(rows), {self.product.pk, fancied.pk})
+        self.assertEqual(rows[fancied.pk]["units"], 2)
+
+        rows = self._rows(range="today", supplier=other.pk)
+        self.assertEqual(set(rows), {self.other.pk})
+
+    def test_the_supplier_survives_a_change_of_dates(self):
+        """Year-end reading is one supplier across several ranges; a pill
+        that dropped it would answer a different question in the same
+        layout."""
+        silk = Supplier.objects.create(name="Silk Co")
+        response = self.client.get(
+            reverse("sales_report"), {"range": "today", "supplier": silk.pk}
+        )
+        hrefs = {r["key"]: r["href"] for r in response.context["ranges"]}
+        self.assertIn(f"supplier={silk.pk}", hrefs["yesterday"])
+        self.assertIn(("supplier", silk.pk), list(response.context["date_hidden"]))
 
     def test_a_stale_link_degrades_to_no_filter(self):
         """There is no 404 in this app, so bad links are ordinary. A page

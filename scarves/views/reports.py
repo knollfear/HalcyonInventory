@@ -6,7 +6,7 @@ from django.urls import reverse
 from django.shortcuts import get_object_or_404, render
 
 from ..sitemap import page_meta
-from ..models import CloseRun, RawProduct, RawProductCategory
+from ..models import CloseRun, RawProduct, RawProductCategory, Supplier
 from .. import (
     closing, dyebill, productline, sales, seasonreport, slowsellers, stockvalue,
 )
@@ -527,6 +527,7 @@ def sales_report(request):
     q = request.GET.get("q", "").strip()
     category_id = _int_or_none(request.GET.get("category"))
     raw_product_id = _int_or_none(request.GET.get("blank"))
+    supplier_id = _int_or_none(request.GET.get("supplier"))
 
     sort = request.GET.get("sort", "")
     if sort not in sales.SORTS:
@@ -538,6 +539,7 @@ def sales_report(request):
     logs = sales.narrow(
         sales.sale_logs(rng), q=q,
         category_id=category_id, raw_product_id=raw_product_id,
+        supplier_id=supplier_id,
     )
     rows = sales.product_rows(logs)
     rows = sales.sort_rows(rows, sort, descending=direction == "desc")
@@ -548,6 +550,7 @@ def sales_report(request):
         "q": q,
         "category": category_id,
         "blank": raw_product_id,
+        "supplier": supplier_id,
         "sort": sort,
         "dir": direction,
     })
@@ -595,15 +598,19 @@ def sales_report(request):
         "blanks": RawProduct.objects.filter(
             finished_products__isnull=False
         ).distinct().order_by("name"),
+        "supplier_id": supplier_id,
+        # Retired ones too: a year-end total is about who we bought from,
+        # and a supplier dropped in October still sold us the spring.
+        "suppliers": Supplier.objects.order_by("name"),
         "sort": sort,
         "direction": direction,
         # Each of the two forms carries the state the other one owns, as
         # hidden fields, so submitting either keeps everything already set —
         # typing a colour name must not silently drop back to today.
-        "date_hidden": _hidden(base, "q", "category", "blank", "sort", "dir"),
+        "date_hidden": _hidden(base, "q", "category", "blank", "supplier", "sort", "dir"),
         "filter_hidden": _hidden(base, "range", "from", "to", "sort", "dir"),
         "clear_href": _sales_href(dict(rng.querystring())),
-        "any_filter": bool(q or category_id or raw_product_id),
+        "any_filter": bool(q or category_id or raw_product_id or supplier_id),
     })
 
 

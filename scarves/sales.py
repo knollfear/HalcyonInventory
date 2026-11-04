@@ -39,7 +39,7 @@ from django.db.models import Count, Max, Q, Sum
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
-from .models import FinishedProduct, InventoryLog
+from .models import FinishedProduct, InventoryLog, RawProduct
 
 
 #: The presets, in the order they appear. `today` and `yesterday` are resolved
@@ -175,13 +175,27 @@ def sale_logs(rng):
     return qs
 
 
-def narrow(logs, q="", category_id=None, raw_product_id=None):
+def narrow(logs, q="", category_id=None, raw_product_id=None, supplier_id=None):
     """Apply the column filters.
 
     Blank and category are the two that pay: a blank is the style half of
     `BLANK-DYEBATH` and a category is which table at the stall, so "what sold
     on the yarn table this weekend" is one select each and no typing.
+
+    **Supplier counts a fancy veil under whoever sold us the plain one.** A
+    fancy blank has no supplier of its own — it is a plain blank somebody
+    added line work to — so filtering on the blank's own `supplier` would
+    leave the silk's best sellers out of the silk vendor's total. The blanks
+    are resolved first and filtered by id, rather than joined through
+    `plain_counterparts`, so a fancy blank two plain ones point at cannot
+    double its log rows in the sums.
     """
+    if supplier_id:
+        blanks = RawProduct.objects.filter(
+            Q(supplier_id=supplier_id)
+            | Q(plain_counterparts__supplier_id=supplier_id)
+        ).values("pk")
+        logs = logs.filter(finished_product__raw_product_id__in=blanks)
     if category_id:
         logs = logs.filter(
             finished_product__raw_product__category_id=category_id

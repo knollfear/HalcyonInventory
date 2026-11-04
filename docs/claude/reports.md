@@ -32,6 +32,14 @@ rows where `square_webhook` ones normally sit is a dropped integration and a
 CSV loaded afterwards, and a `test` row is a simulated sale somebody left
 behind — all of which read as ordinary sales in every other column.
 
+**Supplier counts a fancy veil under the plain blank's supplier.** A fancy
+blank has no supplier of its own — it is bought silk with line work added —
+so `?supplier=` resolves the blanks first (the supplier's own, plus any fancy
+blank one of them points at) and filters on those ids. Filtering on the
+blank's own `supplier` would drop every fancy veil from the silk vendor's
+total and leave a shorter number that looks complete. The select lists
+retired suppliers too, since a year-end total is about who we bought from.
+
 **Transactions is not a row count.** A dye bath yields several units of one
 SKU and they leave in ones and twos, so "12 sold across 11 sales" and "12 sold
 in one" are different facts about a colorway and only one of them is a

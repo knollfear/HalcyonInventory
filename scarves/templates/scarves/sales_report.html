@@ -122,6 +122,15 @@ two numbers that can be.
           {% endfor %}
         </select>
       </div>
+      <div class="field">
+        <label for="supplier">Supplier</label>
+        <select id="supplier" name="supplier">
+          <option value="">All</option>
+          {% for s in suppliers %}
+            <option value="{{ s.pk }}"{% if s.pk == supplier_id %} selected{% endif %}>{{ s.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
       <button class="go" type="submit">Narrow</button>
       {% if any_filter %}
         <a class="pill" href="{{ clear_href }}">Clear</a>
