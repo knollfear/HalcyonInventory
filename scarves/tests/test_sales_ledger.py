@@ -601,11 +601,22 @@ class ImportWindowTests(TestCase):
         self.assertLessEqual(end, timezone.localdate())
 
     def test_since_narrows_the_window_without_leaving_the_season(self):
-        _label, start, _end = self._windows(current=True, since=1)[0]
-        self.assertGreaterEqual(start, timezone.localdate() - timedelta(days=1))
-        # and it never reaches back before the season opened
-        _label, wide, _end = self._windows(current=True, since=9999)[0]
-        self.assertEqual(wide, date(2026, 8, 29))
+        """Run on the real date this only passed in season: from November
+        on, "the last day" is after the season ended and there is nothing
+        to narrow to. So today is pinned to the middle of the generated
+        season — derived from the calendar, so it moves with the rule."""
+        days = list(
+            FaireDay.objects.filter(faire__slug="labor-day-run", faire__year=2026)
+            .order_by("date")
+            .values_list("date", flat=True)
+        )
+        today = days[len(days) // 2]
+        with mock.patch.object(timezone, "localdate", return_value=today):
+            _label, start, _end = self._windows(current=True, since=1)[0]
+            self.assertGreaterEqual(start, today - timedelta(days=1))
+            # and it never reaches back before the season opened
+            _label, wide, _end = self._windows(current=True, since=9999)[0]
+        self.assertEqual(wide, days[0])
 
     def test_a_season_that_has_not_started_is_skipped_not_fetched(self):
         call_command("generate_faire", "--year", "2030", stdout=StringIO())
