@@ -36,6 +36,7 @@ come from the app's own notes.
 | `scarves_closerun`, `scarves_closerunrow` | The Sunday close counts. |
 | `scarves_supplier`, `scarves_supplierinvoice`, `scarves_supplierinvoiceline` | Who the blanks come from and what they cost. |
 | `scarves_show`, `scarves_showcost` | Shows planned and how they went. |
+| `scarves_employee`, `scarves_timeentry` | The crew and their hours. Name the columns on `scarves_employee`: `SELECT *` is refused because the PIN column is not readable. |
 | `scarves_changerequest` | Requests filed through this connector and their answers. |
 
 A typical question, sales by colorway for one yarn over a season:

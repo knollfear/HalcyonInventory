@@ -8,7 +8,7 @@ safe direction. Idempotent. The role is not something Railway manages or a
 `pg_dump` carries, so a restore into a fresh database needs this run again.
 
 The grants are the whole of what the connector can see: `SELECT` on the app's
-own tables minus `mcp.HIDDEN_TABLES`, and nothing on Django's accounts or
+own tables minus `mcp.HIDDEN_TABLES` and `mcp.HIDDEN_COLUMNS`, and nothing on Django's accounts or
 sessions. Everything is revoked first, so shrinking the list takes effect.
 """
 import os
@@ -44,8 +44,18 @@ class Command(BaseCommand):
                 if name.startswith(mcp.GRANT_PREFIX) and name not in mcp.HIDDEN_TABLES
             ]
             for name in tables:
-                cursor.execute(f"GRANT SELECT ON {quote(name)} TO {role}")
-        hidden = ", ".join(sorted(mcp.HIDDEN_TABLES))
+                held_back = mcp.HIDDEN_COLUMNS.get(name)
+                if not held_back:
+                    cursor.execute(f"GRANT SELECT ON {quote(name)} TO {role}")
+                    continue
+                columns = [
+                    column.name for column in connection.introspection.get_table_description(cursor, name)
+                    if column.name not in held_back
+                ]
+                cursor.execute(f"GRANT SELECT ({', '.join(quote(c) for c in columns)}) ON {quote(name)} TO {role}")
+        hidden = ", ".join(sorted(mcp.HIDDEN_TABLES) + sorted(
+            f"{table}.{column}" for table, columns in mcp.HIDDEN_COLUMNS.items() for column in columns
+        ))
         self.stdout.write(self.style.SUCCESS(
             f"{user} can read {len(tables)} tables and write none. Not granted: {hidden}, and everything outside {mcp.GRANT_PREFIX}*."
         ))

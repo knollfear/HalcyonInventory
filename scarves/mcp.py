@@ -17,8 +17,10 @@ until the day it matters. The role is the guard. So:
   configured the query tools say so and run nothing. A fallback would turn a
   missing environment variable into write access for whoever holds the key.
 - **What she cannot see is a grant that was not made**, not a list checked
-  here. `HIDDEN_TABLES` feeds the command that writes the grants; the
-  database refuses the rest on its own.
+  here. `HIDDEN_TABLES` and `HIDDEN_COLUMNS` feed the command that writes
+  the grants; the database refuses the rest on its own. They hold
+  credentials only — the keys and the crew PIN. The business itself, hours
+  and money included, is an open book to whoever holds a key.
 - **The one write is a request, and it is not a query.** `request_change`
   inserts a sentence into `ChangeRequest` for a person to read at
   `private/change-requests/`. Nothing the caller sends reaches any other
@@ -53,15 +55,24 @@ from django.db import DatabaseError, connections, transaction
 #: read-only role's credentials are in the environment.
 READONLY_ALIAS = "readonly"
 
-#: Tables the read-only role is never granted. Crew hours and PINs, the
-#: connector keys themselves, and Django's own accounts and sessions. Everything else in the app is granted.
+#: Tables the read-only role is never granted: the connector keys
+#: themselves. Django's own accounts and sessions are outside `GRANT_PREFIX`
+#: and never granted either. Everything else in the app is readable — the
+#: business is an open book to the people who hold a key, hours included.
 #: This is read by `mcp_readonly_role`; changing it changes nothing until that
 #: command is run again.
 HIDDEN_TABLES = frozenset({
-    "scarves_employee",
-    "scarves_timeentry",
     "scarves_connectorkey",
 })
+
+#: Columns left out of an otherwise readable table. Crew and their hours are
+#: readable; the PIN that guards the hours form is a credential, not a
+#: record. A table listed here is granted column by column, so `SELECT *` on
+#: it is refused and the columns have to be named — `describe_table` lists
+#: the ones that can be.
+HIDDEN_COLUMNS = {
+    "scarves_employee": frozenset({"pin"}),
+}
 
 #: Only the app's own tables are ever granted — never `auth_user`, sessions
 #: or the admin log.
@@ -170,7 +181,7 @@ def tool_list_tables():
             SELECT c.relname, c.reltuples::bigint
             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = 'public' AND c.relkind = 'r'
-              AND has_table_privilege(c.oid, 'SELECT')
+              AND has_any_column_privilege(c.oid, 'SELECT')
             ORDER BY c.relname
             """
         )
@@ -196,7 +207,6 @@ def tool_describe_table(table):
             SELECT column_name, data_type, is_nullable
             FROM information_schema.columns
             WHERE table_schema = 'public' AND table_name = %s
-              AND has_table_privilege(quote_ident(table_name), 'SELECT')
             ORDER BY ordinal_position
             """,
             [table],
@@ -216,6 +226,8 @@ def tool_describe_table(table):
     out = [f"Table {table}"]
     if model is not None and model.__doc__:
         out += ["", model.__doc__.strip()]
+    if table in HIDDEN_COLUMNS:
+        out += ["", "Some columns of this table are not readable, so SELECT * is refused: name the columns below."]
     out += ["", "Columns:"]
     for name, data_type, nullable in columns:
         line = f"- {name} ({data_type}{', nullable' if nullable == 'YES' else ''})"

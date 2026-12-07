@@ -33,8 +33,14 @@ role is the guard.** Nothing parses the SQL to decide whether it is safe.
 - **A new table is unreadable until the command is rerun.** That is the safe
   direction to fail in, and the symptom is the connector saying a table does
   not exist.
-- `mcp.HIDDEN_TABLES` (crew, hours and the connector keys) are never granted, and nothing outside
-  `scarves_*` is — no accounts, no sessions.
+- **Only credentials are held back.** `mcp.HIDDEN_TABLES` is the connector
+  keys; `mcp.HIDDEN_COLUMNS` is the crew PIN; and nothing outside
+  `scarves_*` is granted — no accounts, no sessions. Everything else is
+  readable, money and hours included. The user, 2026-12-06: the business is
+  "an open book to her", and it is good for her to be able to look at hours.
+  Crew and hours were hidden for the first few hours as a cautious default
+  nobody had asked for. A table with a held-back column is granted column by
+  column, so `SELECT *` on it is refused and the columns must be named.
 - **The query tools never fall back to the default connection.** Without the
   two variables they refuse. A fallback would make a missing variable into
   write access for whoever holds the key.

@@ -196,9 +196,36 @@ class ReadonlyRoleTests(TestCase):
             self.assertFalse(self.privilege("scarves_changerequest", kind), kind)
         for hidden in sorted(mcp.HIDDEN_TABLES) + ["auth_user", "django_session"]:
             self.assertFalse(self.privilege(hidden, "SELECT"), hidden)
+            self.assertFalse(self.any_column(hidden), hidden)
         with connection.cursor() as cursor:
             cursor.execute("SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = %s", [self.ROLE])
             self.assertEqual(cursor.fetchone(), (False, False, False))
+
+    def any_column(self, table):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT has_any_column_privilege(%s, %s, 'SELECT')", [self.ROLE, table])
+            return cursor.fetchone()[0]
+
+    def column(self, table, column):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT has_column_privilege(%s, %s, %s, 'SELECT')", [self.ROLE, table, column])
+            return cursor.fetchone()[0]
+
+    def test_hours_are_readable_and_the_pin_is_not(self):
+        """Crew and hours are business; the PIN is a credential."""
+        with mock.patch.dict(os.environ, {"PG_READONLY_USER": self.ROLE, "PG_READONLY_PASSWORD": "pw-for-test"}):
+            call_command("mcp_readonly_role", verbosity=0)
+        self.assertTrue(self.privilege("scarves_timeentry", "SELECT"))
+        self.assertTrue(self.column("scarves_employee", "name"))
+        self.assertFalse(self.column("scarves_employee", "pin"))
+        self.assertFalse(self.privilege("scarves_employee", "SELECT"))  # so SELECT * is refused
+        self.assertFalse(self.privilege("scarves_timeentry", "INSERT"))
+
+    def test_hidden_columns_are_real_columns(self):
+        with connection.cursor() as cursor:
+            for table, columns in mcp.HIDDEN_COLUMNS.items():
+                names = {c.name for c in connection.introspection.get_table_description(cursor, table)}
+                self.assertTrue(columns <= names, (table, columns - names))
 
     def test_hidden_tables_are_real_tables(self):
         """A typo in the list would hide nothing and say nothing."""
