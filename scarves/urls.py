@@ -553,6 +553,7 @@ urlpatterns = [
     # What a connector asked to have changed, for a person to answer.
     path("private/change-requests/", views.change_requests, name="change_requests"),
     path("private/change-requests/<int:pk>/answer/", views.change_request_answer, name="change_request_answer"),
+    path("private/connector/", views.connector_key, name="connector_key"),
     # A Claude connector's way in: read-only, behind a key. See scarves/mcp.py.
     path("webhooks/mcp", views.mcp_endpoint, name="mcp_endpoint"),
     path("webhooks/mcp/", views.mcp_endpoint),

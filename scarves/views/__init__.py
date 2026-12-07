@@ -71,7 +71,12 @@ from .matrix import (  # noqa: F401
     build_recipe_matrix_form_class,
     bulk_recipe_matrix_entry,
 )
-from .mcp import change_request_answer, change_requests, mcp_endpoint  # noqa: F401
+from .mcp import (  # noqa: F401
+    change_request_answer,
+    change_requests,
+    connector_key,
+    mcp_endpoint,
+)
 from .production import (  # noqa: F401
     PRODUCED_SINCE_PRESETS,
     produced_since_retract,

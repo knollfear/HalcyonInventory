@@ -1,17 +1,15 @@
 """The MCP endpoint and the page its requests land on. See `scarves/mcp.py`."""
-import hmac
-
-from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
 from .. import mcp
-from ..models import ChangeRequest
+from ..models import ChangeRequest, ConnectorKey
 from ..sitemap import page_meta
 
 
@@ -26,15 +24,12 @@ def _key_from(request):
 def mcp_endpoint(request):
     """Answer a Claude connector. Not a page, so no `@page_meta`.
 
-    **Unset key means closed, not open.** `MCP_ACCESS_KEY` missing from the
-    environment answers 404 to everything, the same as a route that does not
-    exist — a deploy that lost the variable must not become a public SQL
-    prompt. The comparison is constant-time for the usual reason.
+    **The key is a person's.** It is looked up by hash in `ConnectorKey`, so
+    nothing in the environment can leak it and no key on file means nobody
+    gets in. An account that has been deactivated loses its connector too.
     """
-    expected = getattr(settings, "MCP_ACCESS_KEY", "")
-    if not expected:
-        return HttpResponse(status=404)
-    if not hmac.compare_digest(_key_from(request).encode(), expected.encode()):
+    user = ConnectorKey.owner_of(_key_from(request))
+    if user is None:
         response = HttpResponse("A valid key is required.", status=401, content_type="text/plain")
         response["WWW-Authenticate"] = "Bearer"
         return response
@@ -43,7 +38,7 @@ def mcp_endpoint(request):
         response = HttpResponse(status=405)
         response["Allow"] = "POST"
         return response
-    payload, status = mcp.handle_body(request.body)
+    payload, status = mcp.handle_body(request.body, user)
     if payload is None:
         return HttpResponse(status=status)
     return JsonResponse(payload, status=status, safe=False)
@@ -64,10 +59,13 @@ def mcp_endpoint(request):
 )
 @login_required
 def change_requests(request):
-    waiting = ChangeRequest.objects.filter(status=ChangeRequest.PENDING).order_by("created_at")
+    waiting = (
+        ChangeRequest.objects.filter(status=ChangeRequest.PENDING)
+        .select_related("requested_by").order_by("created_at")
+    )
     answered = (
         ChangeRequest.objects.exclude(status=ChangeRequest.PENDING)
-        .select_related("resolved_by").order_by("-resolved_at")[:100]
+        .select_related("resolved_by", "requested_by").order_by("-resolved_at")[:100]
     )
     return render(request, "scarves/change_requests.html", {"waiting": waiting, "answered": answered})
 
@@ -92,3 +90,30 @@ def change_request_answer(request, pk):
         return redirect("change_requests")
     change.save()
     return redirect("change_requests")
+
+
+@page_meta(
+    title="Claude Connector",
+    description=(
+        "Connect your own Claude to the shop's data, read-only. Shows the "
+        "address to paste in, and makes or replaces your personal key."
+    ),
+    category="Overview",
+)
+@login_required
+def connector_key(request):
+    """Show how to connect, and make or rotate the signed-in person's key.
+
+    The new key is printed in the answer to the click that made it and
+    nowhere after — a reload shows only its last four characters. Hence no
+    redirect after the POST: there would be nowhere to carry the key to.
+    """
+    new_key = None
+    if request.method == "POST":
+        new_key = ConnectorKey.issue(request.user)
+    row = ConnectorKey.objects.filter(user=request.user).first()
+    return render(request, "scarves/connector_key.html", {
+        "row": row,
+        "new_key": new_key,
+        "endpoint": request.build_absolute_uri(reverse("mcp_endpoint")),
+    })

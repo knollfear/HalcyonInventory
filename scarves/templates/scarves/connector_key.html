@@ -1,0 +1,48 @@
+{% extends "scarves/base_internal.html" %}
+{% block title %}Claude Connector{% endblock %}
+{% block heading %}Claude Connector{% endblock %}
+{% block style %}
+  {{ block.super }}
+  .ck code { font-size: 1.05em; word-break: break-all; user-select: all; }
+  .ck .once { border: 2px solid var(--accent, #0f6a66); border-radius: 8px; padding: 12px 14px; margin: 0 0 16px; }
+  .ck ol { padding-left: 1.3em; }
+  .ck li { margin: 0 0 6px; }
+{% endblock %}
+{% block content %}
+<div class="ck">
+  <p>This connects your own Claude to the shop's live data. It can read sales, stock, production and recipes, and it cannot change anything. If it wants something changed, it files a <a href="{% url 'change_requests' %}">change request</a> for a person to do by hand.</p>
+
+  {% if new_key %}
+    <div class="once">
+      <p><strong>Your new key. Copy it now: it is shown this once.</strong></p>
+      <p><code>{{ new_key }}</code></p>
+      <p>Any key you had before has stopped working.</p>
+    </div>
+  {% endif %}
+
+  <h2>Your key</h2>
+  {% if row %}
+    <p>You have a key ending in <code>{{ row.last_four }}</code>, made {{ row.created_at|date:"d M Y" }}.
+      {% if row.last_used_at %}Last used {{ row.last_used_at|date:"d M Y, H:i" }}.{% else %}Not used yet.{% endif %}</p>
+    <form method="post">
+      {% csrf_token %}
+      <button type="submit">Replace my key</button>
+    </form>
+    <p>Replacing it makes a new key and switches the old one off straight away. Do that if you think somebody else has seen it, then put the new key into Claude.</p>
+  {% else %}
+    <p>You don't have a key yet.</p>
+    <form method="post">
+      {% csrf_token %}
+      <button type="submit">Make my key</button>
+    </form>
+  {% endif %}
+
+  <h2>Setting it up in Claude</h2>
+  <ol>
+    <li>In Claude, open <strong>Customize</strong>, then <strong>Connectors</strong>, then <strong>Add</strong> and <strong>Add custom connector</strong>.</li>
+    <li>Paste this address: <code>{{ endpoint }}</code></li>
+    <li>For the sign-in method choose <strong>API key</strong>, sent as <strong>Authorization: Bearer</strong>, and paste your key.</li>
+    <li>Ask Claude something about the shop. The first time, tell it to read the start guide.</li>
+  </ol>
+</div>
+{% endblock %}

@@ -1,7 +1,7 @@
 # The MCP endpoint: somebody else's Claude, reading
 
 `scarves/mcp.py`, `scarves/views/mcp.py`, `webhooks/mcp`,
-`private/change-requests/`, `manage.py mcp_readonly_role`,
+`private/connector/`, `private/change-requests/`, `manage.py mcp_readonly_role`,
 `docs/claude/reading-the-data.md`.
 
 ## Why it exists
@@ -10,7 +10,7 @@ Two people run this shop and one of them had every number. The session that
 maintains this app can query production; the sister's Claude could not, so
 her questions went through her brother or went unasked. The endpoint is a
 Model Context Protocol server she adds to Claude as a custom connector — a
-URL and a key — so her Claude can answer from live data.
+URL and a key of her own — so her Claude can answer from live data.
 
 The two alternatives were considered and turned down:
 
@@ -33,22 +33,40 @@ role is the guard.** Nothing parses the SQL to decide whether it is safe.
 - **A new table is unreadable until the command is rerun.** That is the safe
   direction to fail in, and the symptom is the connector saying a table does
   not exist.
-- `mcp.HIDDEN_TABLES` (crew and hours) are never granted, and nothing outside
+- `mcp.HIDDEN_TABLES` (crew, hours and the connector keys) are never granted, and nothing outside
   `scarves_*` is — no accounts, no sessions.
 - **The query tools never fall back to the default connection.** Without the
   two variables they refuse. A fallback would make a missing variable into
   write access for whoever holds the key.
 
-## The key
+## The key is a person's
 
-`MCP_ACCESS_KEY`, sent as `Authorization: Bearer …`. Unset answers 404 to
-everything, so a deploy that loses the variable fails shut. It lives under
-`webhooks/` because it is machine-to-machine and guards itself, like Square's
-signature; it carries no `@page_meta` and is on neither site map.
+Each connector key belongs to a Django account (`ConnectorKey`), sent as
+`Authorization: Bearer …`. The owner makes it at `private/connector/`, which
+also carries the address and the four setup steps, and replaces it there if
+they think it has been seen. A request filed through the connector records
+whose key filed it.
 
-To take access away, change the variable. There is one key because there is
-one other person; a second reader is the point at which this wants a table of
-keys rather than a second variable.
+A shared key in an environment variable came first and lasted an afternoon:
+it identified nobody, and taking one person's access away meant changing
+everybody's.
+
+- **Only a hash is stored; the key is shown once**, in the answer to the
+  click that made it. The page shows the last four characters after that. A
+  stored key would sit in a table beside the ones the connector may query —
+  and `scarves_connectorkey` is in `HIDDEN_TABLES` as well.
+- **Replacing switches the old key off at once.** There is no grace period,
+  because the reason to rotate is that the old key is no longer trusted.
+- **No key on file means nobody gets in**, and a deactivated account loses
+  its connector with it.
+- **A session cannot stand in for the key.** Claude's connector calls come
+  from Anthropic's servers, not from the person's browser, so the Django
+  login cookie is never on them. OAuth would let the login page be the gate;
+  it was not worth an authorization server for two people.
+
+It lives under `webhooks/` because it is machine-to-machine and guards
+itself, like Square's signature; it carries no `@page_meta` and is on neither
+site map.
 
 ## It ships the notes with the numbers
 

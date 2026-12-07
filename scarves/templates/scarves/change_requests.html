@@ -19,7 +19,7 @@
     <div class="cr">
       <p class="asked">{{ change.text }}</p>
       {% if change.reason %}<p class="why">{{ change.reason }}</p>{% endif %}
-      <p class="meta">#{{ change.pk }} · asked {{ change.created_at|date:"d M Y, H:i" }}</p>
+      <p class="meta">#{{ change.pk }} · asked {{ change.created_at|date:"d M Y, H:i" }}{% if change.requested_by %} through {{ change.requested_by.get_username }}’s connector{% endif %}</p>
       <form method="post" action="{% url 'change_request_answer' change.pk %}">
         {% csrf_token %}
         <input type="text" name="answer" maxlength="300" placeholder="A line back, if you want one" aria-label="Answer to request {{ change.pk }}">
@@ -37,7 +37,7 @@
       <div class="cr answered">
         <p class="asked">{{ change.text }}</p>
         {% if change.reason %}<p class="why">{{ change.reason }}</p>{% endif %}
-        <p class="meta">#{{ change.pk }} · asked {{ change.created_at|date:"d M Y" }} · <strong>{{ change.get_status_display }}</strong> {{ change.resolved_at|date:"d M Y" }}{% if change.resolved_by %} by {{ change.resolved_by.get_username }}{% endif %}{% if change.answer %} · “{{ change.answer }}”{% endif %}</p>
+        <p class="meta">#{{ change.pk }} · asked {{ change.created_at|date:"d M Y" }}{% if change.requested_by %} through {{ change.requested_by.get_username }}’s connector{% endif %} · <strong>{{ change.get_status_display }}</strong> {{ change.resolved_at|date:"d M Y" }}{% if change.resolved_by %} by {{ change.resolved_by.get_username }}{% endif %}{% if change.answer %} · “{{ change.answer }}”{% endif %}</p>
         <form method="post" action="{% url 'change_request_answer' change.pk %}">
           {% csrf_token %}
           <button type="submit" name="verdict" value="reopen">Put back to waiting</button>

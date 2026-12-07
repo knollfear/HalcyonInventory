@@ -3,7 +3,7 @@
 The shop has two people and one of them had all the numbers: this session can
 reach the database, the sister's Claude could not. This is the door for hers —
 a Model Context Protocol server she adds to Claude as a custom connector, by
-URL and a key. See `docs/claude/mcp.md` for the reasoning; the rules that
+URL and a key of her own (`ConnectorKey`, made at `private/connector/`). See `docs/claude/mcp.md` for the reasoning; the rules that
 matter are repeated here because breaking one is silent.
 
 **It cannot write, and that is the database's promise rather than this
@@ -53,13 +53,14 @@ from django.db import DatabaseError, connections, transaction
 #: read-only role's credentials are in the environment.
 READONLY_ALIAS = "readonly"
 
-#: Tables the read-only role is never granted. Crew hours and PINs, and
-#: Django's own accounts and sessions. Everything else in the app is granted.
+#: Tables the read-only role is never granted. Crew hours and PINs, the
+#: connector keys themselves, and Django's own accounts and sessions. Everything else in the app is granted.
 #: This is read by `mcp_readonly_role`; changing it changes nothing until that
 #: command is run again.
 HIDDEN_TABLES = frozenset({
     "scarves_employee",
     "scarves_timeentry",
+    "scarves_connectorkey",
 })
 
 #: Only the app's own tables are ever granted — never `auth_user`, sessions
@@ -258,7 +259,7 @@ def tool_read_guide(topic="start"):
     return text
 
 
-def tool_request_change(text, reason=""):
+def tool_request_change(text, reason="", user=None):
     """File a request. The one row this endpoint ever writes.
 
     It goes through the app's own connection, not the read-only one, and it
@@ -270,7 +271,9 @@ def tool_request_change(text, reason=""):
     text = (text or "").strip()
     if not text:
         raise ToolError("Say what should change.")
-    change = ChangeRequest.objects.create(text=text[:4000], reason=(reason or "").strip()[:4000])
+    change = ChangeRequest.objects.create(
+        text=text[:4000], reason=(reason or "").strip()[:4000], requested_by=user,
+    )
     return (
         f"Filed as request #{change.pk}. Nothing has been changed: a person "
         "reads the request and makes the change by hand, or decides not to. "
@@ -310,14 +313,14 @@ TOOLS = [
             "properties": {"topic": {"type": "string", "description": "A guide name; 'start' if unsure."}},
         },
         "annotations": {"readOnlyHint": True},
-        "call": lambda args: tool_read_guide(args.get("topic", "start")),
+        "call": lambda args, user=None: tool_read_guide(args.get("topic", "start")),
     },
     {
         "name": "list_tables",
         "description": "List the database tables that can be read, with a rough row count and a one-line summary of each.",
         "inputSchema": {"type": "object", "properties": {}},
         "annotations": {"readOnlyHint": True},
-        "call": lambda args: tool_list_tables(),
+        "call": lambda args, user=None: tool_list_tables(),
     },
     {
         "name": "describe_table",
@@ -328,7 +331,7 @@ TOOLS = [
             "required": ["table"],
         },
         "annotations": {"readOnlyHint": True},
-        "call": lambda args: tool_describe_table(args.get("table", "")),
+        "call": lambda args, user=None: tool_describe_table(args.get("table", "")),
     },
     {
         "name": "query",
@@ -343,7 +346,7 @@ TOOLS = [
             "required": ["sql"],
         },
         "annotations": {"readOnlyHint": True},
-        "call": lambda args: tool_query(args.get("sql", "")),
+        "call": lambda args, user=None: tool_query(args.get("sql", "")),
     },
     {
         "name": "request_change",
@@ -362,14 +365,14 @@ TOOLS = [
             "required": ["text"],
         },
         "annotations": {"readOnlyHint": False, "destructiveHint": False},
-        "call": lambda args: tool_request_change(args.get("text", ""), args.get("reason", "")),
+        "call": lambda args, user=None: tool_request_change(args.get("text", ""), args.get("reason", ""), user),
     },
     {
         "name": "list_change_requests",
         "description": "List the change requests filed so far and whether each is waiting, done or declined.",
         "inputSchema": {"type": "object", "properties": {}},
         "annotations": {"readOnlyHint": True},
-        "call": lambda args: tool_list_change_requests(),
+        "call": lambda args, user=None: tool_list_change_requests(),
     },
 ]
 _TOOLS_BY_NAME = {tool["name"]: tool for tool in TOOLS}
@@ -385,8 +388,11 @@ def _error(request_id, code, message):
     return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
 
 
-def handle_message(message):
-    """Answer one JSON-RPC message. Returns `None` for a notification."""
+def handle_message(message, user=None):
+    """Answer one JSON-RPC message. Returns `None` for a notification.
+
+    `user` is whose key the request carried; a filed request is theirs.
+    """
     if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
         return _error(None, -32600, "Not a JSON-RPC 2.0 message.")
     method = message.get("method")
@@ -416,7 +422,7 @@ def handle_message(message):
             return _error(request_id, -32602, f"Unknown tool: {params.get('name')}")
         arguments = params.get("arguments") or {}
         try:
-            text = tool["call"](arguments)
+            text = tool["call"](arguments, user)
             failed = False
         except ToolError as error:
             text, failed = str(error), True
@@ -424,14 +430,14 @@ def handle_message(message):
     return _error(request_id, -32601, f"Method not found: {method}")
 
 
-def handle_body(body):
+def handle_body(body, user=None):
     """Answer a request body. Returns `(payload, status)`; payload `None` means no body."""
     try:
         message = json.loads(body)
     except (ValueError, UnicodeDecodeError):
         return _error(None, -32700, "The body is not JSON."), 400
     if isinstance(message, list):
-        answers = [answer for answer in (handle_message(item) for item in message) if answer is not None]
+        answers = [answer for answer in (handle_message(item, user) for item in message) if answer is not None]
         return (answers, 200) if answers else (None, 202)
-    answer = handle_message(message)
+    answer = handle_message(message, user)
     return (answer, 200) if answer is not None else (None, 202)

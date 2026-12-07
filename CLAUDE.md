@@ -25,7 +25,7 @@ were about to make.
 | `sync_to_square`, variation order, prices, catalogue images | `docs/claude/square.md` |
 | hours, `secret/booth/`, unidentified sales, the handbook, the crew PIN | `docs/claude/crew.md` |
 | barcode labels, `LabelStock`, `LABELLED_LOG_TYPES`, photographing stock | `docs/claude/labels.md` |
-| the MCP endpoint (`scarves/mcp.py`, `webhooks/mcp`), the read-only role, `private/change-requests/`, `docs/claude/reading-the-data.md` | `docs/claude/mcp.md` |
+| the MCP endpoint (`scarves/mcp.py`, `webhooks/mcp`), the read-only role, connector keys (`private/connector/`), `private/change-requests/`, `docs/claude/reading-the-data.md` | `docs/claude/mcp.md` |
 
 ## Running & testing
 

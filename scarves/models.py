@@ -4172,6 +4172,10 @@ class ChangeRequest(models.Model):
         max_length=300, blank=True,
         help_text="An optional line back to the asker, shown with the status.",
     )
+    requested_by = models.ForeignKey(
+        "auth.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+        help_text="Whose connector key filed it.",
+    )
     resolved_at = models.DateTimeField(null=True, blank=True)
     resolved_by = models.ForeignKey(
         "auth.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
@@ -4182,3 +4186,62 @@ class ChangeRequest(models.Model):
 
     def __str__(self):
         return f"#{self.pk} {self.text[:60]}"
+
+
+class ConnectorKey(models.Model):
+    """One person's key to the MCP endpoint (`scarves/mcp.py`).
+
+    A key belongs to a Django account, so a request through the connector is
+    somebody's, and one person's access can be taken away without touching
+    anybody else's. The owner makes and rotates it at `private/connector/`.
+
+    **Only a hash is stored, and the key is shown once.** The page that makes
+    a key prints it in the response to that click and never again; what stays
+    is its last four characters, enough to tell which key a connector is
+    holding. Somebody who loses theirs rotates it, which is the same button.
+    A stored key would be readable by anything that can read this table, and
+    this table sits beside the ones a connector is allowed to query — it is
+    in `mcp.HIDDEN_TABLES` as well, so the read-only role is never granted it.
+
+    One key per person. Rotating replaces it, and the old one stops working
+    at that moment: the point of rotating is that the old key is no longer
+    trusted.
+    """
+
+    user = models.OneToOneField("auth.User", on_delete=models.CASCADE, related_name="connector_key")
+    key_hash = models.CharField(max_length=64, unique=True)
+    last_four = models.CharField(max_length=4)
+    created_at = models.DateTimeField()
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return f"{self.user} (…{self.last_four})"
+
+    @staticmethod
+    def hash_of(key):
+        import hashlib
+        return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+    @classmethod
+    def issue(cls, user):
+        """Make or replace `user`'s key. Returns the key itself, this once."""
+        import secrets
+        from django.utils import timezone
+        key = "hs_" + secrets.token_urlsafe(32)
+        cls.objects.update_or_create(user=user, defaults={
+            "key_hash": cls.hash_of(key), "last_four": key[-4:],
+            "created_at": timezone.now(), "last_used_at": None,
+        })
+        return key
+
+    @classmethod
+    def owner_of(cls, key):
+        """The active user holding `key`, or `None`. Stamps the key as used."""
+        from django.utils import timezone
+        if not key:
+            return None
+        row = cls.objects.select_related("user").filter(key_hash=cls.hash_of(key)).first()
+        if row is None or not row.user.is_active:
+            return None
+        cls.objects.filter(pk=row.pk).update(last_used_at=timezone.now())
+        return row.user

@@ -6,18 +6,22 @@ from unittest import mock
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.db import connection
-from django.test import TestCase, override_settings
+from django.test import TestCase
 from django.urls import reverse
 
 from scarves import mcp
-from scarves.models import ChangeRequest
+from scarves.models import ChangeRequest, ConnectorKey
 
-KEY = "test-key-not-a-secret"
+KEY = object()  # "use the key made in setUp"
 
 
-@override_settings(MCP_ACCESS_KEY=KEY)
 class McpEndpointTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("sister", password="pw")
+        self.key = ConnectorKey.issue(self.user)
+
     def rpc(self, method, params=None, key=KEY, request_id=1):
+        key = self.key if key is KEY else key
         body = {"jsonrpc": "2.0", "method": method}
         if request_id is not None:
             body["id"] = request_id
@@ -32,10 +36,30 @@ class McpEndpointTests(TestCase):
         result = response.json()["result"]
         return result["content"][0]["text"], result["isError"]
 
-    def test_no_key_configured_means_closed_not_open(self):
-        with override_settings(MCP_ACCESS_KEY=""):
-            self.assertEqual(self.rpc("tools/list").status_code, 404)
-            self.assertEqual(self.rpc("tools/list", key="").status_code, 404)
+    def test_no_keys_on_file_means_nobody_gets_in(self):
+        ConnectorKey.objects.all().delete()
+        self.assertEqual(self.rpc("tools/list").status_code, 401)
+        self.assertEqual(self.rpc("tools/list", key="").status_code, 401)
+
+    def test_a_deactivated_account_loses_its_connector(self):
+        self.assertEqual(self.rpc("tools/list").status_code, 200)
+        self.user.is_active = False
+        self.user.save()
+        self.assertEqual(self.rpc("tools/list").status_code, 401)
+
+    def test_rotating_switches_the_old_key_off_at_once(self):
+        fresh = ConnectorKey.issue(self.user)
+        self.assertEqual(self.rpc("tools/list").status_code, 401)
+        self.assertEqual(self.rpc("tools/list", key=fresh).status_code, 200)
+
+    def test_only_a_hash_is_stored_and_use_is_stamped(self):
+        row = ConnectorKey.objects.get(user=self.user)
+        self.assertNotIn(self.key, [row.key_hash, row.last_four])
+        self.assertEqual(row.last_four, self.key[-4:])
+        self.assertIsNone(row.last_used_at)
+        self.rpc("tools/list")
+        row.refresh_from_db()
+        self.assertIsNotNone(row.last_used_at)
 
     def test_a_wrong_or_missing_key_is_turned_away(self):
         self.assertEqual(self.rpc("tools/list", key="nope").status_code, 401)
@@ -60,7 +84,7 @@ class McpEndpointTests(TestCase):
         self.assertEqual(response.content, b"")
 
     def test_get_offers_no_stream(self):
-        response = self.client.get(reverse("mcp_endpoint"), HTTP_AUTHORIZATION=f"Bearer {KEY}")
+        response = self.client.get(reverse("mcp_endpoint"), HTTP_AUTHORIZATION=f"Bearer {self.key}")
         self.assertEqual(response.status_code, 405)
 
     def test_tools_are_listed_without_their_python(self):
@@ -76,7 +100,7 @@ class McpEndpointTests(TestCase):
     def test_unknown_method_and_bad_json(self):
         self.assertEqual(self.rpc("nope/nope").json()["error"]["code"], -32601)
         response = self.client.post(
-            reverse("mcp_endpoint"), "{not json", content_type="application/json", HTTP_AUTHORIZATION=f"Bearer {KEY}",
+            reverse("mcp_endpoint"), "{not json", content_type="application/json", HTTP_AUTHORIZATION=f"Bearer {self.key}",
         )
         self.assertEqual(response.status_code, 400)
 
@@ -101,6 +125,7 @@ class McpEndpointTests(TestCase):
         self.assertFalse(failed)
         change = ChangeRequest.objects.get()
         self.assertEqual(change.status, ChangeRequest.PENDING)
+        self.assertEqual(change.requested_by, self.user)
         self.assertIn(f"#{change.pk}", text)
         self.assertIn("Nothing has been changed", text)
         listing, _ = self.call("list_change_requests")
@@ -113,7 +138,6 @@ class McpEndpointTests(TestCase):
         self.assertEqual(ChangeRequest.objects.count(), 0)
 
 
-@override_settings(MCP_ACCESS_KEY=KEY)
 class McpQueryShapeTests(TestCase):
     """What the read tools return, run on the test connection for the shape only."""
 
@@ -219,3 +243,39 @@ class ChangeRequestPageTests(TestCase):
         self.client.post(reverse("change_request_answer", args=[self.change.pk]), {"verdict": "apply"})
         self.change.refresh_from_db()
         self.assertEqual(self.change.status, ChangeRequest.PENDING)
+
+
+class ConnectorKeyPageTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("sister", password="pw")
+
+    def test_the_page_is_for_signed_in_people(self):
+        self.assertEqual(self.client.get(reverse("connector_key")).status_code, 302)
+        self.assertEqual(self.client.post(reverse("connector_key")).status_code, 302)
+        self.assertEqual(ConnectorKey.objects.count(), 0)
+
+    def test_a_key_is_shown_once_and_then_only_its_ending(self):
+        self.client.force_login(self.user)
+        self.assertContains(self.client.get(reverse("connector_key")), "Make my key")
+        response = self.client.post(reverse("connector_key"))
+        key = response.context["new_key"]
+        self.assertContains(response, key)
+        self.assertContains(response, reverse("mcp_endpoint"))
+        self.assertEqual(ConnectorKey.owner_of(key), self.user)
+
+        again = self.client.get(reverse("connector_key"))
+        self.assertNotContains(again, key)
+        self.assertContains(again, key[-4:])
+        self.assertContains(again, "Replace my key")
+
+    def test_replacing_makes_a_different_key_for_the_same_person_only(self):
+        other = User.objects.create_user("brother", password="pw")
+        theirs = ConnectorKey.issue(other)
+        self.client.force_login(self.user)
+        first = self.client.post(reverse("connector_key")).context["new_key"]
+        second = self.client.post(reverse("connector_key")).context["new_key"]
+        self.assertNotEqual(first, second)
+        self.assertIsNone(ConnectorKey.owner_of(first))
+        self.assertEqual(ConnectorKey.owner_of(second), self.user)
+        self.assertEqual(ConnectorKey.owner_of(theirs), other)
+        self.assertEqual(ConnectorKey.objects.count(), 2)

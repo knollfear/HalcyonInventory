@@ -176,11 +176,6 @@ if os.environ.get("PG_READONLY_USER") and os.environ.get("PG_READONLY_PASSWORD")
         "TEST": {"MIRROR": "default"},
     }
 
-# The key a Claude connector sends as a bearer token. Unset closes the
-# endpoint entirely (404), so losing the variable fails shut.
-MCP_ACCESS_KEY = os.environ.get("MCP_ACCESS_KEY", "")
-
-
 # Password validation
 # https://docs.djangoproject.com/en/4.0/ref/settings/#auth-password-validators
 
