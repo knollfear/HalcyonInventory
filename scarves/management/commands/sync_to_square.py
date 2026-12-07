@@ -1,12 +1,12 @@
 import io
 import json
 import uuid
-from datetime import datetime, timezone
 from decimal import Decimal
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
+from scarves import squarestock
 from scarves.models import (
     CatalogGroup,
     FinishedProduct,
@@ -1189,21 +1189,8 @@ class Command(BaseCommand):
             square_variation_id__gt="",
         )
 
-        occurred_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-        changes = [
-            {
-                "type": "PHYSICAL_COUNT",
-                "physical_count": {
-                    "catalog_object_id": fp.square_variation_id,
-                    "location_id": settings.SQUARE_LOCATION_ID,
-                    "state": "IN_STOCK",
-                    "quantity": str(fp.number_on_hand),
-                    "occurred_at": occurred_at,
-                },
-            }
-            for fp in synced_fps
-        ]
+        # The same payload every ledger movement sends on commit.
+        changes = squarestock.physical_counts(synced_fps)
 
         if not changes:
             self.stdout.write("No variations with Square IDs found for inventory push.")

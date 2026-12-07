@@ -16,6 +16,48 @@ Ordering for a fresh account is in the labels section: **`generate_skus`
 first, then `sync_to_square`**, because the sync omits the `sku` key entirely
 when it's blank.
 
+### Stock reaches Square on every movement, not on a sync
+
+Square keeps its own count per variation, and until 2026-10-24 the only thing
+that moved it was a sale at the till. Production, the close, restock checks
+and bulk recounts all moved `number_on_hand` here and reached Square only when
+somebody ran `--inventory-only`. On the last Saturday of the faire 226
+variations read *below zero* at Square (Cabernet at −44 against 10 on the
+shelf) and the terminal showed most of the stall sold out. The app was right
+on all 657; Square had spent weeks counting sales down from a stale number.
+
+So `ledger.move` and `ledger.count` now hand every movement to
+`scarves/squarestock.py`, which pushes on commit. The choices in it are the
+same bargains as everywhere else:
+
+- **It sends a `PHYSICAL_COUNT` of what the app now holds, never a delta.**
+  The next movement of a product heals whatever Square missed before it, and
+  a push that runs twice or late is harmless. Deltas would only work if every
+  earlier one had arrived, and the whole failure was that they never did.
+- **Sales Square rang itself are not echoed back** (`SQUARE_AUTHORED`:
+  webhook and CSV import). Square already took them off. Echoing a count after
+  each webhook does harm in a rush: the count written after sale one can land
+  after sale two and wipe it from Square until the second webhook arrives. An
+  unidentified sale resolved by hand *is* pushed, because Square rang a custom
+  line and never touched the variation.
+- **Passthroughs go through the mirror signal too.** Their count lives on the
+  raw row, which moves when a run claims the blank or a delivery is booked in,
+  and neither of those touches the ledger. `squarestock.made_by(source)` is
+  how the signal still knows a webhook sale was Square's own.
+- **It runs `on_commit`, and one transaction makes one call.** A rolled-back
+  bath must not reach the till, and a sheet of thirty baths shouldn't make
+  thirty requests.
+- **A failed push never refuses the movement.** The bath came out of the pot
+  whatever Square says. The failure is logged, the product's next movement
+  resends its whole count, and `--inventory-only` is still the repair for
+  everything at once.
+- **`SQUARE_PUSH_STOCK` is off by default under `DEBUG`.** A local database
+  pushing its counts to the live till is the one way this could make Square
+  worse.
+
+`sync_to_square`'s own push builds its payload with the same
+`squarestock.physical_counts`, so the two can't drift.
+
 ### `--images`: photos go on the variation, and only once
 
 A photo is of one colorway, so it is attached to the **ITEM_VARIATION**, not

@@ -16,6 +16,7 @@ import logging
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
+from . import squarestock
 from .models import (
     DisplayFixture,
     DisplayPosition,
@@ -88,12 +89,19 @@ def mirror_passthrough_stock(sender, instance, **kwargs):
 
     `update()` on purpose: it writes the column without going through
     `save()`, so this can't recurse and can't disturb a SKU.
+
+    Whatever it changes goes to Square on commit, like a ledger movement: a
+    passthrough's count moves here when a delivery is booked in or a run
+    claims the blank, and neither of those passes through the ledger.
     """
-    FinishedProduct.objects.filter(
+    stale = list(FinishedProduct.objects.filter(
         raw_product=instance, recipe__isnull=True
-    ).exclude(number_on_hand=instance.number_on_hand).update(
-        number_on_hand=instance.number_on_hand
-    )
+    ).exclude(number_on_hand=instance.number_on_hand).values_list("pk", flat=True))
+    if stale:
+        FinishedProduct.objects.filter(pk__in=stale).update(
+            number_on_hand=instance.number_on_hand
+        )
+        squarestock.schedule(stale)
 
 
 @receiver(post_save, sender=DisplayPosition)

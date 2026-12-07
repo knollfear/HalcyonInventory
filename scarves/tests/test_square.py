@@ -603,6 +603,159 @@ class SquareVariationOrderTests(_TillItemFixture, TestCase):
         output = self._run(client, reorder=True, dry_run=True)
         self.assertEqual(client.upserts, [])
         self.assertIn("Amber, Zinnia", output)
+
+
+@override_settings(
+    SQUARE_ACCESS_TOKEN="test-token",
+    SQUARE_LOCATION_ID="LOC123",
+    SQUARE_ENVIRONMENT="sandbox",
+    SQUARE_PUSH_STOCK=True,
+)
+class SquareStockFollowsTheLedgerTests(TestCase):
+    """Every movement reaches the till without anybody running a sync.
+
+    The last Saturday of the 2026 faire found 226 variations below zero at
+    Square: production and the close moved stock here, and Square only ever
+    heard about sales. See `scarves/squarestock.py`.
+    """
+
+    def setUp(self):
+        self.product = make_product(make_recipe("Cabernet"), "Cabernet Artisan",
+                                    with_image=False)
+        FinishedProduct.objects.filter(pk=self.product.pk).update(
+            number_on_hand=10, square_variation_id="SQ_CAB"
+        )
+        self.product.refresh_from_db()
+        self.client_ = FakeSquareClient()
+
+    def _commit(self, fn):
+        with mock.patch("square.client.Client", return_value=self.client_):
+            with self.captureOnCommitCallbacks(execute=True):
+                fn()
+        return [
+            (c["physical_count"]["catalog_object_id"], c["physical_count"]["quantity"])
+            for call in self.client_.inventory_changes for c in call["changes"]
+        ]
+
+    def test_a_dye_bath_sends_the_new_total(self):
+        from .. import ledger
+        sent = self._commit(lambda: ledger.move(
+            self.product, 5, log_type=InventoryLog.PRODUCTION,
+            source=InventoryLog.SOURCE_PRODUCTION_SHEET,
+        ))
+        self.assertEqual(sent, [("SQ_CAB", "15")])
+        change = self.client_.inventory_changes[0]["changes"][0]
+        self.assertEqual(change["type"], "PHYSICAL_COUNT",
+                         "absolute, so it heals whatever Square missed before")
+
+    def test_a_count_at_the_close_is_sent(self):
+        from .. import ledger
+        sent = self._commit(lambda: ledger.count(
+            self.product, 3, source=InventoryLog.SOURCE_SUNDAY_CLOSE,
+        ))
+        self.assertEqual(sent, [("SQ_CAB", "3")])
+
+    def test_a_sale_square_rang_is_not_echoed_back(self):
+        from .. import ledger
+        sent = self._commit(lambda: ledger.move(
+            self.product, -1, log_type=InventoryLog.SALE,
+            source=InventoryLog.SOURCE_SQUARE_WEBHOOK,
+        ))
+        self.assertEqual(sent, [])
+
+    def test_a_sale_matched_by_hand_is_sent(self):
+        """Square rang it as a custom line, so no variation came down."""
+        from .. import ledger
+        sent = self._commit(lambda: ledger.move(
+            self.product, -1, log_type=InventoryLog.SALE,
+            source=InventoryLog.SOURCE_UNMATCHED_SALE,
+        ))
+        self.assertEqual(sent, [("SQ_CAB", "9")])
+
+    def test_a_whole_sheet_is_one_call(self):
+        from django.db import transaction
+        from .. import ledger
+        other = make_product(make_recipe("Teal"), "Teal Artisan", with_image=False)
+        FinishedProduct.objects.filter(pk=other.pk).update(square_variation_id="SQ_TEAL")
+        other.refresh_from_db()
+
+        def sheet():
+            with transaction.atomic():
+                for product in (self.product, other, self.product):
+                    ledger.move(product, 5, log_type=InventoryLog.PRODUCTION,
+                                source=InventoryLog.SOURCE_PRODUCTION_SHEET)
+
+        sent = self._commit(sheet)
+        self.assertEqual(len(self.client_.inventory_changes), 1)
+        self.assertEqual(sorted(sent), [("SQ_CAB", "20"), ("SQ_TEAL", "5")])
+
+    def test_a_product_square_has_never_seen_is_left_out(self):
+        from .. import ledger
+        FinishedProduct.objects.filter(pk=self.product.pk).update(square_variation_id="")
+        self.product.refresh_from_db()
+        sent = self._commit(lambda: ledger.move(
+            self.product, 5, log_type=InventoryLog.PRODUCTION,
+            source=InventoryLog.SOURCE_RECIPE_PAGE,
+        ))
+        self.assertEqual(sent, [])
+
+    def test_a_delivery_of_a_passthrough_is_sent(self):
+        """Booked in on the raw row, which never passes through the ledger."""
+        undyed = make_undyed("Undyed Heavenly", on_hand=4)
+        FinishedProduct.objects.filter(pk=undyed.pk).update(square_variation_id="SQ_UND")
+        raw = undyed.raw_product
+
+        def receive():
+            raw.number_on_hand = 24
+            raw.save()
+
+        self.assertEqual(self._commit(receive), [("SQ_UND", "24")])
+
+    def test_a_passthrough_sold_at_the_till_is_not_echoed_back(self):
+        from .. import ledger
+        undyed = make_undyed("Undyed Noble", on_hand=4)
+        FinishedProduct.objects.filter(pk=undyed.pk).update(square_variation_id="SQ_UND")
+        undyed.refresh_from_db()
+        sent = self._commit(lambda: ledger.move(
+            undyed, -1, log_type=InventoryLog.SALE,
+            source=InventoryLog.SOURCE_SQUARE_WEBHOOK,
+        ))
+        self.assertEqual(sent, [], "the mirror signal must know whose sale it was")
+
+    def test_square_refusing_does_not_refuse_the_bath(self):
+        from .. import ledger
+        self.client_ = FakeSquareClient(inventory_result=FakeSquareResult(
+            errors=[{"category": "API_ERROR", "detail": "stock boom"}]
+        ))
+        with self.assertLogs("scarves.squarestock", "ERROR") as logs:
+            self._commit(lambda: ledger.move(
+                self.product, 5, log_type=InventoryLog.PRODUCTION,
+                source=InventoryLog.SOURCE_RECIPE_PAGE,
+            ))
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.number_on_hand, 15)
+        self.assertIn("stock boom", logs.output[0])
+
+    def test_an_exception_does_not_refuse_the_bath_either(self):
+        from .. import ledger
+        with mock.patch("square.client.Client", side_effect=OSError("no network")):
+            with self.assertLogs("scarves.squarestock", "ERROR"):
+                with self.captureOnCommitCallbacks(execute=True):
+                    ledger.move(self.product, 5, log_type=InventoryLog.PRODUCTION,
+                                source=InventoryLog.SOURCE_RECIPE_PAGE)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.number_on_hand, 15)
+
+    @override_settings(SQUARE_PUSH_STOCK=False)
+    def test_switched_off_sends_nothing(self):
+        from .. import ledger
+        sent = self._commit(lambda: ledger.move(
+            self.product, 5, log_type=InventoryLog.PRODUCTION,
+            source=InventoryLog.SOURCE_RECIPE_PAGE,
+        ))
+        self.assertEqual(sent, [])
+
+
 @override_settings(
     SQUARE_ACCESS_TOKEN="test-token",
     SQUARE_LOCATION_ID="LOC123",

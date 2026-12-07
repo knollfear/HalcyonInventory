@@ -42,6 +42,11 @@ What this deliberately does **not** cover:
   nothing, on purpose. That is not a movement, so it does not use a door
   whose whole promise is that the count changed.
 
+Both tell Square the new count once the transaction commits, unless the
+movement was a sale Square rang itself — see `squarestock`. That is the
+other half of the promise: a movement here is a movement at the till too,
+without anybody running a sync.
+
 `count` returns `None` when the count already matched: a confirmed count is
 a fact worth recording on the close's own row, but it is not a movement and
 writing a zero adjustment for it would put a correction in the log that
@@ -49,6 +54,7 @@ nobody made.
 """
 from django.db import transaction
 
+from . import squarestock
 from .models import FinishedProduct, InventoryLog, RawProduct
 
 
@@ -92,7 +98,9 @@ def move(product, delta, *, log_type, source, notes="", raw_product=None, **fiel
     `date_precision`.
     """
     holder = _holder(product)
-    _settle(product, holder, max(holder.number_on_hand + int(delta), 0))
+    with squarestock.made_by(source):
+        _settle(product, holder, max(holder.number_on_hand + int(delta), 0))
+        squarestock.schedule([product.pk])
     return InventoryLog.objects.create(
         finished_product=product,
         raw_product=product.raw_product if raw_product is None else raw_product,
@@ -119,7 +127,9 @@ def count(product, value, *, source, notes="", log_type=InventoryLog.ADJUSTMENT,
     if not delta:
         product.number_on_hand = value
         return None
-    _settle(product, holder, value)
+    with squarestock.made_by(source):
+        _settle(product, holder, value)
+        squarestock.schedule([product.pk])
     return InventoryLog.objects.create(
         finished_product=product,
         raw_product=product.raw_product,

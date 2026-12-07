@@ -281,7 +281,10 @@ cancelling what is left on it; see the production-sheet section.
 by nature; `ledger.count(product, value, ...)` for corrections, which are
 absolute (see *Self-healing* below). Each locks the row that actually holds
 the number — the raw product for an undyed passthrough — writes it, and
-writes the `InventoryLog` row in the same call with a required `source`.
+writes the `InventoryLog` row in the same call with a required `source`,
+and tells Square the new count once the transaction commits (except for sales
+Square rang itself). The till used to hear only about sales, and one faire
+Saturday it showed most of the stall sold out; see `docs/claude/square.md`.
 Seven call sites used to do this by hand and had drifted: some locked, some
 didn't, some knew about the passthrough mirror, some wrote to it and let it
 snap back. Nothing else may write `number_on_hand` on a finished product;

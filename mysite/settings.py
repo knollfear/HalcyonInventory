@@ -266,6 +266,11 @@ SQUARE_LOCATION_ID = os.environ.get("SQUARE_LOCATION_ID", "")
 SQUARE_ENVIRONMENT = os.environ.get("SQUARE_ENVIRONMENT", "sandbox")
 SQUARE_WEBHOOK_SIGNATURE_KEY = os.environ.get("SQUARE_WEBHOOK_SIGNATURE_KEY", "")
 SQUARE_WEBHOOK_URL = os.environ.get("SQUARE_WEBHOOK_URL", "")
+# Every stock movement pushes its count to Square on commit (scarves/squarestock.py).
+# Off by default under DEBUG: a local database must not set the live till's stock.
+SQUARE_PUSH_STOCK = os.environ.get(
+    "SQUARE_PUSH_STOCK", "" if DEBUG else "1"
+).lower() in ("1", "true", "yes")
 
 # Reading a supplier's invoice (scarves/invoiceread.py). Unset is a supported
 # state and not an error: the invoice page still opens, says nothing was read,
