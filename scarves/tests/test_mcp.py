@@ -3,7 +3,7 @@ import json
 import os
 from unittest import mock
 
-from django.contrib.auth.models import User
+from django.contrib.auth.models import Permission, User
 from django.core.management import call_command
 from django.db import connection
 from django.test import TestCase
@@ -15,9 +15,14 @@ from scarves.models import ChangeRequest, ConnectorKey
 KEY = object()  # "use the key made in setUp"
 
 
+def permit(user):
+    user.user_permissions.add(Permission.objects.get(codename="use_connector"))
+    return User.objects.get(pk=user.pk)  # a fresh instance: permissions are cached per object
+
+
 class McpEndpointTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user("sister", password="pw")
+        self.user = permit(User.objects.create_user("sister", password="pw"))
         self.key = ConnectorKey.issue(self.user)
 
     def rpc(self, method, params=None, key=KEY, request_id=1):
@@ -46,6 +51,13 @@ class McpEndpointTests(TestCase):
         self.user.is_active = False
         self.user.save()
         self.assertEqual(self.rpc("tools/list").status_code, 401)
+
+    def test_taking_the_permission_away_switches_the_connector_off(self):
+        """Without anybody having to remember to delete the key."""
+        self.assertEqual(self.rpc("tools/list").status_code, 200)
+        self.user.user_permissions.clear()
+        self.assertEqual(self.rpc("tools/list").status_code, 401)
+        self.assertTrue(ConnectorKey.objects.filter(user=self.user).exists())
 
     def test_rotating_switches_the_old_key_off_at_once(self):
         fresh = ConnectorKey.issue(self.user)
@@ -274,7 +286,22 @@ class ChangeRequestPageTests(TestCase):
 
 class ConnectorKeyPageTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user("sister", password="pw")
+        self.user = permit(User.objects.create_user("sister", password="pw"))
+
+    def test_a_login_alone_is_not_enough(self):
+        """The one page where a signed-in person may still be told no."""
+        plain = User.objects.create_user("crew", password="pw")
+        self.client.force_login(plain)
+        response = self.client.get(reverse("connector_key"))
+        self.assertContains(response, "hasn't been given a connector")
+        self.assertNotContains(response, "Make my key")
+        self.assertEqual(self.client.post(reverse("connector_key")).status_code, 403)
+        self.assertFalse(ConnectorKey.objects.filter(user=plain).exists())
+
+    def test_a_superuser_has_it_without_being_given_it(self):
+        boss = User.objects.create_superuser("boss", "b@example.test", "pw")
+        self.client.force_login(boss)
+        self.assertContains(self.client.get(reverse("connector_key")), "Make my key")
 
     def test_the_page_is_for_signed_in_people(self):
         self.assertEqual(self.client.get(reverse("connector_key")).status_code, 302)
@@ -296,7 +323,7 @@ class ConnectorKeyPageTests(TestCase):
         self.assertContains(again, "Replace my key")
 
     def test_replacing_makes_a_different_key_for_the_same_person_only(self):
-        other = User.objects.create_user("brother", password="pw")
+        other = permit(User.objects.create_user("brother", password="pw"))
         theirs = ConnectorKey.issue(other)
         self.client.force_login(self.user)
         first = self.client.post(reverse("connector_key")).context["new_key"]

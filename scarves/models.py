@@ -4214,8 +4214,34 @@ class ConnectorKey(models.Model):
     created_at = models.DateTimeField()
     last_used_at = models.DateTimeField(null=True, blank=True)
 
+    #: The permission that lets an account hold a key at all. See `allowed`.
+    PERMISSION = "scarves.use_connector"
+
+    class Meta:
+        permissions = [
+            ("use_connector", "Can connect their own Claude to the shop's data"),
+        ]
+
     def __str__(self):
         return f"{self.user} (…{self.last_four})"
+
+    @classmethod
+    def allowed(cls, user):
+        """Whether `user` may hold a connector key.
+
+        **This is the first place the app tells one signed-in person from
+        another.** Every other staff page is open to anybody with a login,
+        and that has been right: a login was already a statement of trust.
+        A connector is a different grant — it hands the whole of the data to
+        a model on somebody's own account, to be asked anything — so it is
+        given to a person by name, in the admin, rather than coming with the
+        login. Superusers have it like every other permission.
+
+        Checked when a key is made *and* on every request, so taking the
+        permission away switches the connector off without anybody having to
+        remember to delete the key.
+        """
+        return bool(user and user.is_active and user.has_perm(cls.PERMISSION))
 
     @staticmethod
     def hash_of(key):
@@ -4236,12 +4262,12 @@ class ConnectorKey(models.Model):
 
     @classmethod
     def owner_of(cls, key):
-        """The active user holding `key`, or `None`. Stamps the key as used."""
+        """The permitted user holding `key`, or `None`. Stamps the key as used."""
         from django.utils import timezone
         if not key:
             return None
         row = cls.objects.select_related("user").filter(key_hash=cls.hash_of(key)).first()
-        if row is None or not row.user.is_active:
+        if row is None or not cls.allowed(row.user):
             return None
         cls.objects.filter(pk=row.pk).update(last_used_at=timezone.now())
         return row.user

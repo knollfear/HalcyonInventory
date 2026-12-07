@@ -57,6 +57,16 @@ A shared key in an environment variable came first and lasted an afternoon:
 it identified nobody, and taking one person's access away meant changing
 everybody's.
 
+- **Holding a key takes a permission, given by name.** `use_connector`
+  ("Can connect their own Claude to the shop's data"), ticked on the user in
+  the admin. This is the first place the app tells one signed-in person from
+  another — every other staff page comes with the login — and the user asked
+  for it here specifically (2026-12-06): a connector hands the whole of the
+  data to a model on somebody's own account. It is checked when a key is
+  made and again on every request, so unticking it switches the connector
+  off without anybody remembering to delete the key. Superusers have it.
+  Don't read this as the start of role-based access for the rest of the
+  app; nothing else has asked for it.
 - **Only a hash is stored; the key is shown once**, in the answer to the
   click that made it. The page shows the last four characters after that. A
   stored key would sit in a table beside the ones the connector may query —

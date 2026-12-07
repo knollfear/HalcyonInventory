@@ -26,7 +26,8 @@ def mcp_endpoint(request):
 
     **The key is a person's.** It is looked up by hash in `ConnectorKey`, so
     nothing in the environment can leak it and no key on file means nobody
-    gets in. An account that has been deactivated loses its connector too.
+    gets in. An account that is deactivated, or loses the `use_connector`
+    permission, loses its connector at the next request.
     """
     user = ConnectorKey.owner_of(_key_from(request))
     if user is None:
@@ -107,12 +108,20 @@ def connector_key(request):
     The new key is printed in the answer to the click that made it and
     nowhere after — a reload shows only its last four characters. Hence no
     redirect after the POST: there would be nowhere to carry the key to.
+   
+    An account without the `use_connector` permission gets the page and an
+    explanation instead of a button, rather than a bare refusal: the page is
+    on the site map for everybody, and a 403 there reads as something broken.
     """
+    allowed = ConnectorKey.allowed(request.user)
     new_key = None
     if request.method == "POST":
+        if not allowed:
+            return HttpResponse(status=403)
         new_key = ConnectorKey.issue(request.user)
-    row = ConnectorKey.objects.filter(user=request.user).first()
+    row = ConnectorKey.objects.filter(user=request.user).first() if allowed else None
     return render(request, "scarves/connector_key.html", {
+        "allowed": allowed,
         "row": row,
         "new_key": new_key,
         "endpoint": request.build_absolute_uri(reverse("mcp_endpoint")),

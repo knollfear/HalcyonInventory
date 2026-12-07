@@ -20,6 +20,9 @@
     </div>
   {% endif %}
 
+  {% if not allowed %}
+    <p><strong>Your account hasn't been given a connector.</strong> It is switched on per person, in the admin, with the permission “Can connect their own Claude to the shop's data”.</p>
+  {% else %}
   <h2>Your key</h2>
   {% if row %}
     <p>You have a key ending in <code>{{ row.last_four }}</code>, made {{ row.created_at|date:"d M Y" }}.
@@ -44,5 +47,6 @@
     <li>For the sign-in method choose <strong>API key</strong>, sent as <strong>Authorization: Bearer</strong>, and paste your key.</li>
     <li>Ask Claude something about the shop. The first time, tell it to read the start guide.</li>
   </ol>
+  {% endif %}
 </div>
 {% endblock %}
