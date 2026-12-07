@@ -159,6 +159,28 @@ DATABASES = {
 }
 
 
+# The read-only login behind the MCP endpoint (scarves/mcp.py). Defined only
+# when its credentials are in the environment: the query tools refuse to run
+# without it rather than fall back to the connection above, which can write.
+# The role itself is made by `manage.py mcp_readonly_role`. The two options
+# repeat what the role already enforces, so a mis-set variable pointing this
+# at a writable login still cannot write.
+if os.environ.get("PG_READONLY_USER") and os.environ.get("PG_READONLY_PASSWORD"):
+    DATABASES["readonly"] = {
+        **DATABASES["default"],
+        "USER": os.environ["PG_READONLY_USER"],
+        "PASSWORD": os.environ["PG_READONLY_PASSWORD"],
+        "OPTIONS": {
+            "options": "-c default_transaction_read_only=on -c statement_timeout=20000",
+        },
+        "TEST": {"MIRROR": "default"},
+    }
+
+# The key a Claude connector sends as a bearer token. Unset closes the
+# endpoint entirely (404), so losing the variable fails shut.
+MCP_ACCESS_KEY = os.environ.get("MCP_ACCESS_KEY", "")
+
+
 # Password validation
 # https://docs.djangoproject.com/en/4.0/ref/settings/#auth-password-validators
 

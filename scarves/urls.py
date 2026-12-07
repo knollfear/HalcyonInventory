@@ -10,7 +10,8 @@ thing exposed?" is readable straight off the URL:
                 Listed on the staff site map so you can find the link to hand
                 out, and filtered off the public one so a customer never
                 stumbles into it.
-    webhooks/   machine-to-machine, unauthenticated but not browsable
+    webhooks/   machine-to-machine, no login session and not browsable; each
+                guards itself (Square's signature, the MCP key)
 
 The split mirrors the template layers (base_internal.html / base_public.html),
 so a page's URL and its shell can't disagree about which side of the fence
@@ -549,4 +550,10 @@ urlpatterns = [
     # drop sale events silently. Both spellings, because Square has sent each.
     path("webhooks/square", views.square_webhook, name="square_webhook"),
     path("webhooks/square/", views.square_webhook),
+    # What a connector asked to have changed, for a person to answer.
+    path("private/change-requests/", views.change_requests, name="change_requests"),
+    path("private/change-requests/<int:pk>/answer/", views.change_request_answer, name="change_request_answer"),
+    # A Claude connector's way in: read-only, behind a key. See scarves/mcp.py.
+    path("webhooks/mcp", views.mcp_endpoint, name="mcp_endpoint"),
+    path("webhooks/mcp/", views.mcp_endpoint),
 ]

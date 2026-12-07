@@ -1,0 +1,48 @@
+{% extends "scarves/base_internal.html" %}
+{% block title %}Change Requests{% endblock %}
+{% block heading %}Change Requests{% endblock %}
+{% block style %}
+  {{ block.super }}
+  .cr { border: 1px solid var(--rule, #ddd); border-radius: 8px; padding: 12px 14px; margin: 0 0 12px; }
+  .cr .asked { font-size: 1.05em; white-space: pre-wrap; margin: 0 0 6px; }
+  .cr .why { white-space: pre-wrap; margin: 0 0 8px; opacity: .8; }
+  .cr .meta { font-size: .85em; opacity: .7; margin: 0 0 8px; }
+  .cr form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0; }
+  .cr input[type=text] { flex: 1 1 16em; min-width: 0; }
+  .cr.answered { opacity: .85; }
+{% endblock %}
+{% block content %}
+  <p>A Claude connector can read the data and cannot change it. When it wants something changed it leaves a request here. Nothing on this page changes anything: make the change yourself wherever it belongs, then say what you did.</p>
+
+  <h2>Waiting</h2>
+  {% for change in waiting %}
+    <div class="cr">
+      <p class="asked">{{ change.text }}</p>
+      {% if change.reason %}<p class="why">{{ change.reason }}</p>{% endif %}
+      <p class="meta">#{{ change.pk }} · asked {{ change.created_at|date:"d M Y, H:i" }}</p>
+      <form method="post" action="{% url 'change_request_answer' change.pk %}">
+        {% csrf_token %}
+        <input type="text" name="answer" maxlength="300" placeholder="A line back, if you want one" aria-label="Answer to request {{ change.pk }}">
+        <button type="submit" name="verdict" value="done">I've done it</button>
+        <button type="submit" name="verdict" value="rejected">Not doing it</button>
+      </form>
+    </div>
+  {% empty %}
+    <p>Nothing is waiting.</p>
+  {% endfor %}
+
+  {% if answered %}
+    <h2>Answered</h2>
+    {% for change in answered %}
+      <div class="cr answered">
+        <p class="asked">{{ change.text }}</p>
+        {% if change.reason %}<p class="why">{{ change.reason }}</p>{% endif %}
+        <p class="meta">#{{ change.pk }} · asked {{ change.created_at|date:"d M Y" }} · <strong>{{ change.get_status_display }}</strong> {{ change.resolved_at|date:"d M Y" }}{% if change.resolved_by %} by {{ change.resolved_by.get_username }}{% endif %}{% if change.answer %} · “{{ change.answer }}”{% endif %}</p>
+        <form method="post" action="{% url 'change_request_answer' change.pk %}">
+          {% csrf_token %}
+          <button type="submit" name="verdict" value="reopen">Put back to waiting</button>
+        </form>
+      </div>
+    {% endfor %}
+  {% endif %}
+{% endblock %}

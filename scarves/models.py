@@ -4128,3 +4128,57 @@ class ShowCost(models.Model):
 
     def __str__(self):
         return f"{self.label} ({self.show})"
+
+
+class ChangeRequest(models.Model):
+    """Something a Claude connector asked to have changed, waiting on a person.
+
+    The MCP endpoint (`scarves/mcp.py`) can read and cannot write, and this
+    is the one thing it can leave behind: a sentence saying what it would
+    have done. "Increase par of every Homespun colorway to 15" is a complete
+    request. A person reads it and does it by hand, or doesn't, and says
+    which.
+
+    **The text is all there is, on purpose.** Nothing here is structured
+    enough to be applied by a button, because a request that can be applied
+    by a button is a write with a delay on it — and the point of the page is
+    that somebody who knows the shop reads the sentence first. *The app
+    advises, a person decides* (`CLAUDE.md`), one step further out: here the
+    advice is somebody else's Claude's.
+
+    **Answered requests stay on file.** Done and rejected are both records of
+    a decision, and the asker can read the answer back through the same
+    connector, so a rejection does not have to be a phone call — though it
+    usually will be.
+    """
+
+    PENDING = "pending"
+    DONE = "done"
+    REJECTED = "rejected"
+    STATUS_CHOICES = [
+        (PENDING, "Waiting"),
+        (DONE, "Done"),
+        (REJECTED, "Not doing it"),
+    ]
+
+    text = models.TextField(help_text="What was asked for, in the asker's words.")
+    reason = models.TextField(
+        blank=True,
+        help_text="Why, if the asker said — the numbers or the conversation behind it.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=PENDING, db_index=True)
+    answer = models.CharField(
+        max_length=300, blank=True,
+        help_text="An optional line back to the asker, shown with the status.",
+    )
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolved_by = models.ForeignKey(
+        "auth.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"#{self.pk} {self.text[:60]}"
