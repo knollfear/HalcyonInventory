@@ -277,6 +277,20 @@ class ChangeRequestPageTests(TestCase):
         self.assertEqual(self.change.status, ChangeRequest.PENDING)
         self.assertIsNone(self.change.resolved_by)
 
+    def test_a_reply_has_room_for_a_list_and_stops_at_the_limit(self):
+        """It was 300, and the first real answer was a list of what was left alone."""
+        self.client.force_login(self.user)
+        reply = "Left alone:\n" + "x" * 3000
+        self.client.post(
+            reverse("change_request_answer", args=[self.change.pk]),
+            {"verdict": "done", "answer": reply},
+        )
+        self.change.refresh_from_db()
+        self.assertEqual(len(self.change.answer), ChangeRequest.ANSWER_MAX)
+        self.assertGreater(ChangeRequest.ANSWER_MAX, 300)
+        self.assertIn("Left alone:\n", self.change.answer)
+        self.assertContains(self.client.get(reverse("change_requests")), "Left alone:")
+
     def test_an_unknown_verdict_changes_nothing(self):
         self.client.force_login(self.user)
         self.client.post(reverse("change_request_answer", args=[self.change.pk]), {"verdict": "apply"})

@@ -4168,9 +4168,13 @@ class ChangeRequest(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=PENDING, db_index=True)
-    answer = models.CharField(
-        max_length=300, blank=True,
-        help_text="An optional line back to the asker, shown with the status.",
+    #: Room for a real reply — what was left alone, a question back — and
+    #: short of a second document. It was 300, sized for "done" or "call
+    #: me", and the first request answered needed a list.
+    ANSWER_MAX = 2000
+    answer = models.TextField(
+        max_length=ANSWER_MAX, blank=True,
+        help_text="An optional reply to the asker, shown with the status.",
     )
     requested_by = models.ForeignKey(
         "auth.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",

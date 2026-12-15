@@ -100,8 +100,11 @@ The connector's one write is `request_change`: a sentence, and optionally a
 reason, saved as a `ChangeRequest`. "Increase par of every Homespun colorway
 to 15" is a complete request. `private/change-requests/` lists what is
 waiting; a signed-in person makes the change wherever it belongs and presses
-*I've done it* or *Not doing it*, with an optional line back that her Claude
-can read through `list_change_requests`.
+*I've done it* or *Not doing it*, with an optional reply that her Claude
+can read through `list_change_requests`. The reply holds 2,000 characters
+(`ChangeRequest.ANSWER_MAX`). It was 300, sized for "done" or "call me",
+and the first request answered needed to list what had been left alone and
+ask a question back.
 
 **Do not add a button that applies a request.** A request structured enough
 to apply is a write with a delay on it, and the page exists so that somebody

@@ -68,7 +68,7 @@ def change_requests(request):
         ChangeRequest.objects.exclude(status=ChangeRequest.PENDING)
         .select_related("resolved_by", "requested_by").order_by("-resolved_at")[:100]
     )
-    return render(request, "scarves/change_requests.html", {"waiting": waiting, "answered": answered})
+    return render(request, "scarves/change_requests.html", {"waiting": waiting, "answered": answered, "answer_max": ChangeRequest.ANSWER_MAX})
 
 
 @require_POST
@@ -85,7 +85,7 @@ def change_request_answer(request, pk):
         change.status = verdict
         change.resolved_at = timezone.now()
         change.resolved_by = request.user
-        change.answer = (request.POST.get("answer") or "").strip()[:300]
+        change.answer = (request.POST.get("answer") or "").strip()[:ChangeRequest.ANSWER_MAX]
     else:
         messages.error(request, "That wasn't an answer this page knows.")
         return redirect("change_requests")
